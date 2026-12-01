@@ -95,7 +95,6 @@ async function ensureRcHeadroom(op) {
       + state.comment_object_base_size
       + state.comment_object_permlink_char_size * (comment.permlink?.length ?? 0)
       + state.comment_object_parent_permlink_char_size * (comment.parent_permlink?.length ?? 0)
-      + state.comment_object_author_permlink_char_size * ((comment.author?.length ?? 0) + (comment.permlink?.length ?? 0));
     const counts = {
       resource_history_bytes: txSize,
       resource_state_bytes: stateBytes,
