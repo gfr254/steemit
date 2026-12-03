@@ -41,7 +41,7 @@ function loadArticle() {
   try {
     json = JSON.parse(raw);
   } catch {
-    throw new Error("❌ article.json が JSON として読み込めません（破損）");
+    throw new Error("❌ article.json を JSON として読み込めません（破損）");
   }
 
   if (json && typeof json === "object" && json.skip === true) return json;
@@ -60,10 +60,47 @@ function loadArticle() {
   return json;
 }
 
+function isDuplicateTransactionError(error) {
+  const text = [
+    error?.jse_shortmsg,
+    error?.message,
+    error?.cause?.message,
+    JSON.stringify(error)
+  ].filter(Boolean).join("\n");
+  return /Transaction is a duplicate|duplicate transaction/i.test(text);
+}
+
+async function verifyDuplicateWasApplied(op) {
+  const comment = op?.[1];
+  if (!comment?.permlink) return false;
+  for (const url of RPC_NODES) {
+    try {
+      const probe = new Client(url);
+      const existing = await probe.database.call("get_content", [comment.author, comment.permlink]);
+      if (existing?.author === comment.author && existing?.permlink === comment.permlink) {
+        const sameTitle = existing.title === comment.title;
+        const sameBody = existing.body === comment.body;
+        if (sameTitle && sameBody) return true;
+        if (comment.parent_author === "" && sameTitle) return true;
+      }
+    } catch {
+      // Try the next RPC node.
+    }
+  }
+  return false;
+}
+
 async function safePost(op) {
   try {
     return await client.broadcast.sendOperations([op], PrivateKey.fromString(postingKey));
   } catch (e) {
+    if (isDuplicateTransactionError(e)) {
+      if (await verifyDuplicateWasApplied(op)) {
+        console.log("♻️ 送信済みトランザクションの重複を検知しました。同じ投稿が既に適用されているため成功扱いにします。");
+        return { duplicate: true, alreadyApplied: true, permlink: op[1].permlink };
+      }
+      throw new Error("Transaction is duplicate, but the intended operation could not be verified on any RPC node");
+    }
     if (e.jse_shortmsg && e.jse_shortmsg.includes("You may only post once every 5 minutes")) {
       console.log("⏳ Steemit の 5 分ルールにより待機します...");
       await new Promise(r => setTimeout(r, 300000));
@@ -94,7 +131,7 @@ async function ensureRcHeadroom(op) {
       + state.transaction_object_byte_size * txSize
       + state.comment_object_base_size
       + state.comment_object_permlink_char_size * (comment.permlink?.length ?? 0)
-      + state.comment_object_parent_permlink_char_size * (comment.parent_permlink?.length ?? 0)
+      + state.comment_object_parent_permlink_char_size * (comment.parent_permlink?.length ?? 0);
     const counts = {
       resource_history_bytes: txSize,
       resource_state_bytes: stateBytes,
@@ -108,7 +145,6 @@ async function ensureRcHeadroom(op) {
     let estimated = 0n;
 
     for (const [name, count] of Object.entries(counts)) {
-      // RC RPC may omit fields or return a shape incompatible with the estimate. Never pass NaN to BigInt.
       if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
         console.warn(`⚠️ RC preflight の ${name} が不正 (${String(count)}) のため、投稿をスキップします。`);
         return false;
@@ -207,31 +243,31 @@ async function postToSteemit(article) {
 ## 🇯🇵 日本語
 ${article.body_ja}
 
-> 注意：筆者は現時点で空冷VWを所有していません。この記事は、公開情報、販売情報、専門家の説明、オーナーの体験談をもとにした空冷VWの文化や歴史についての一般的な紹介です。
+> 注意：筆者は現時点で空冷VWを所有していません。この記事は、公開情報、販売情報、専門家の説明、オーナーの体験談をもとにした空冷VWの文化を紹介します。
 
 ---
 
 ## 🇺🇸 English
 ${article.body_en}
 
-> Note: The author does not currently own an air-cooled Volkswagen. This article summarizes the culture and history of air-cooled Volkswagens based on public information, historical sources, expert explanations, and owner experiences.
+> Note: The author does not currently own an air-cooled Volkswagen. This article summarizes the culture and history of air-cooled Volkswagens based on public information and owner accounts.
 
 ---
 
 ## 🇪🇸 Español
 ${article.body_es}
 
-> Nota: El autor actualmente no posee un Volkswagen refrigerado por aire. Este artículo resume la cultura y la historia de los Volkswagen refrigerados por aire a partir de información pública, fuentes históricas, explicaciones de expertos y experiencias de propietarios.
+> Nota: El autor actualmente no posee un Volkswagen refrigerado por aire. Este artículo presenta la cultura de los Volkswagen refrigerados por aire a partir de información pública y experiencias de propietarios.
 
 ---
 
 ## 🇰🇷 한국어
 ${article.body_ko}
 
-> 안내: 작성자는 현재 공랭식 폭스바겐을 소유하고 있지 않습니다. 이 글은 공개 정보, 역사 자료, 전문가 설명, 소유자 경험을 바탕으로 공랭식 폭스바겐의 문화와 역사를 일반적으로 소개합니다.
+> 안내: 작성자는 현재 공랭식 폭스바겐을 소유하고 있지 않습니다. 이 글은 공개 정보와 소유자 경험을 바탕으로 공랭식 폭스바겐의 문화를 소개합니다.
 `;
-  const json_metadata = article.titleOnly ? (existingTarget?.json_metadata || "{}") : { tags: ["aircooled", "beetle", "classiccar", "japan", "vwculture", "history", ...(article.tags || [])], app: "ai-writer" };
-  const op = ["comment", { parent_author: target ? target.parent_author : "", parent_permlink: target ? target.parent_permlink : "life", author, permlink, title: article.title.trim(), body: bodyWithImage, json_metadata: typeof json_metadata === "string" ? json_metadata : JSON.stringify(json_metadata) }];
+  const jsonMetadata = article.titleOnly ? (existingTarget?.json_metadata || "{}") : { tags: ["aircooled", "beetle", "classiccar", "japan", "vwculture", "history", ...(article.tags || [])], app: "steemit-auto-writer/1.0" };
+  const op = ["comment", { parent_author: target ? target.parent_author : "", parent_permlink: target ? target.parent_permlink : "life", author, permlink, title: article.title.trim(), body: bodyWithImage, json_metadata: typeof jsonMetadata === "string" ? jsonMetadata : JSON.stringify(jsonMetadata) }];
   const candidateTitle = normalizeTitle(article.title);
   const candidateBody = normalizeBody(bodyWithImage);
   const history = verifiedHistory || await listAuthorHistory();
