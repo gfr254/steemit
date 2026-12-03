@@ -111,7 +111,11 @@ async function findOldestPlaceholder(mode = "combined") {
     startPermlink = oldest.permlink;
     beforeDate = oldest.created;
   }
-  const titleKey = value => String(value || "").normalize("NFKC").replace(/\s+/g, " ").trim().toLower().toLowerCase();
+  const titleKey = value => String(value || "")
+  .normalize("NFKC")
+  .replace(/\s+/g, " ")
+  .trim()
+  .toLowerCase();
   const grouped = new Map();
   for (const item of existingPosts.values()) {
     const key = titleKey(item.title);
